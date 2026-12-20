@@ -806,11 +806,19 @@ def run_many(fct: str, args: Sequence[Any]) -> list[Any]:
     forking.exception_hook = exception_hook_wrapper  # type: ignore
     ensure_solution_py()
     with forking:
-        function = getattr(importlib.import_module("solution"), fct)
-        print(SEPARATOR)
-        values = [function(*arg) for arg in args]
-        print(SEPARATOR)
-        print("\n".join(map(repr, values)))
+        solution = importlib.import_module("solution")
+        try:
+            function = getattr(solution, fct)
+        except AttributeError:
+            print(
+                f"ImportError: Cannot import name '{fct}' from your answer.",
+                file=sys.stderr,
+            )
+        else:
+            print(SEPARATOR)
+            values = [function(*arg) for arg in args]
+            print(SEPARATOR)
+            print("\n".join(map(repr, values)))
 
     output = ForkingOutput.from_forking(forking)
     output.check_timeout()
