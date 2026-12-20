@@ -758,7 +758,7 @@ def run_one(fct: str, *args: Any) -> Any:
         else:
             print(SEPARATOR)
             value = function(*args)
-            if hasattr(value, "__iter__"):
+            if hasattr(value, "__iter__") and not isinstance(value, str):
                 value = list(value)
             print(SEPARATOR)
             print(repr(value), end="")
