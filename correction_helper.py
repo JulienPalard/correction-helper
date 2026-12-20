@@ -12,6 +12,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import types
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, redirect_stderr, redirect_stdout, suppress
 from dataclasses import dataclass
@@ -20,7 +21,7 @@ from itertools import zip_longest
 from pathlib import Path
 from textwrap import indent
 from types import FrameType
-from typing import Any, Optional, cast
+from typing import Any, Optional, Type, cast
 
 import friendly_traceback
 from forking import Forking
@@ -428,7 +429,9 @@ def truncate(string: str) -> str:
         return string
     if len(string) < 4096:
         return string
-    return string[:512] + f"\n…({len(string)-1024} truncated chars)…\n" + string[-512:]
+    return (
+        string[:512] + f"\n…({len(string) - 1024} truncated chars)…\n" + string[-512:]
+    )
 
 
 def to_string(value: str | bytes) -> str:
@@ -515,7 +518,9 @@ def run(
 
 
 def run_py(
-    file: str, *args: str, input: str | None = None  # pylint: disable=redefined-builtin
+    file: str,
+    *args: str,
+    input: str | None = None,  # pylint: disable=redefined-builtin
 ) -> str:
     """subprocess.run wrapper specialized to run Python with friendly."""
     return cast(
@@ -723,17 +728,40 @@ def ensure_solution_py() -> None:
         Path("solution").rename("solution.py")
 
 
+def exception_hook_wrapper(
+    etype: Type[BaseException],
+    value: BaseException,
+    tb: types.TracebackType,
+) -> None:
+    """Check for SystemExit and pass to friendly_traceback."""
+    if etype.__name__ == "SystemExit":  # pragma: no cover
+        raise SystemExit("""Your function tried to exit,
+remove any `exit()` or `sys.exit()` from your code,
+else I won't be able to check it.""")
+    friendly_traceback.config.session.exception_hook(etype, value, tb)
+
+
 def run_one(fct: str, *args: Any) -> Any:
     """Run fct with args in an isolated process."""
     forking = Forking(timeout=10)
-    forking.exception_hook = friendly_traceback.session.exception_hook  # type: ignore
+    forking.exception_hook = exception_hook_wrapper  # type: ignore
     ensure_solution_py()
     with forking:
-        function = getattr(importlib.import_module("solution"), fct)
-        print(SEPARATOR)
-        value = function(*args)
-        print(SEPARATOR)
-        print(repr(value), end="")
+        solution = importlib.import_module("solution")
+        try:
+            function = getattr(solution, fct)
+        except AttributeError:
+            print(
+                f"ImportError: Cannot import name '{fct}' from your answer.",
+                file=sys.stderr,
+            )
+        else:
+            print(SEPARATOR)
+            value = function(*args)
+            if hasattr(value, "__iter__"):
+                value = list(value)
+            print(SEPARATOR)
+            print(repr(value), end="")
 
     output = ForkingOutput.from_forking(forking)
     if output.at_import:
@@ -745,7 +773,7 @@ def run_one(fct: str, *args: Any) -> Any:
     if output.during_calls:
         print(
             _("When I called your function as:"),
-            code(f"{fct}({", ".join(repr(x) for x in args)})"),
+            code(f"{fct}({', '.join(repr(x) for x in args)})"),
             "it printed:",
             code(output.during_calls),
             sep="\n\n",
@@ -753,7 +781,7 @@ def run_one(fct: str, *args: Any) -> Any:
     output.check_timeout(
         hint=_("I called your function as:")
         + "\n\n"
-        + code(f"{fct}({", ".join(repr(x) for x in args)})")
+        + code(f"{fct}({', '.join(repr(x) for x in args)})")
     )
     try:
         return ast.literal_eval(output.returned)
@@ -761,7 +789,7 @@ def run_one(fct: str, *args: Any) -> Any:
         fail(
             "I'm having hard times understanding your function result.",
             _("I called your function as:"),
-            code(f"{fct}({", ".join(repr(x) for x in args)})"),
+            code(f"{fct}({', '.join(repr(x) for x in args)})"),
             "And your function returned:",
             code(output.returned),
         )
@@ -775,7 +803,7 @@ def run_many(fct: str, args: Sequence[Any]) -> list[Any]:
     TODO: Yield the result as they come, so the check.py can start checking the results.
     """
     forking = Forking(timeout=10)
-    forking.exception_hook = friendly_traceback.session.exception_hook  # type: ignore
+    forking.exception_hook = exception_hook_wrapper  # type: ignore
     ensure_solution_py()
     with forking:
         function = getattr(importlib.import_module("solution"), fct)
@@ -794,7 +822,7 @@ def run_many(fct: str, args: Sequence[Any]) -> list[Any]:
             fail(
                 "I'm having hard times understanding your function result.",
                 _("I called your function as:"),
-                code(f"{fct}({", ".join(repr(x) for x in arg)})"),
+                code(f"{fct}({', '.join(repr(x) for x in arg)})"),
                 "And your function returned:",
                 code(line),
             )
